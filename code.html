@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clipper - Скачать фрагмент видео с Rutube</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <div class="logo"><span>▶</span> Clipper</div>
+        <div class="subtitle">Скачайте нужный фрагмент видео с Rutube</div>
+    </div>
+    <form id="clip-form" novalidate>
+        <div class="input-group">
+            <input type="text" name="url" id="url" class="url-input"
+                   placeholder="https://rutube.ru/video/..." autocomplete="off">
+            <button type="button" class="btn-load">Загрузить</button>
+        </div>
+
+        <div class="video-preview">
+            <div class="play-btn">
+                <div class="play-icon"></div>
+            </div>
+        </div>
+        <div class="time-blocks">
+            <div class="time-box">
+                <label class="time-box-title" for="start_time">▶ Время начала</label>
+                <input type="text" name="start_time" id="start_time" class="time-text-input"
+                       placeholder="00:00" inputmode="numeric" autocomplete="off"
+                       maxlength="8" value="00:00">
+                <div class="time-hint">ММ:СС, ЧЧ:ММ:СС или секунды</div>
+            </div>
+            <div class="time-box">
+                <label class="time-box-title" for="end_time">🏳 Время окончания</label>
+                <input type="text" name="end_time" id="end_time" class="time-text-input"
+                       placeholder="00:10" inputmode="numeric" autocomplete="off"
+                       maxlength="8" value="00:10">
+                <div class="time-hint">Например: 03:43 или 223</div>
+            </div>
+        </div>
+        <div class="clip-info" id="clip-info"></div>
+        <div class="form-error" id="form-error" role="alert"></div>
+
+        <div class="settings-row">
+            <div class="setting-item">
+                <div class="setting-label">Качество</div>
+                <select name="quality" style="width: auto; min-width: 120px;">
+                    <option value="720">720p (HD)</option>
+                    <option value="1080">1080p (Full HD)</option>
+                </select>
+            </div>
+            <div class="setting-item">
+                <div class="setting-label">
+                    <div>Только аудио</div>
+                    <div class="setting-sub">Скачать только звуковую дорожку</div>
+                </div>
+                <label class="switch">
+                    <input type="checkbox" name="audio_only">
+                    <span class="slider"></span>
+                </label>
+            </div>
+        </div>
+        <button type="submit" class="btn-submit" id="submit-btn">⬇ Скачать фрагмент</button>
+    </form>
+</div>
+<script>
+(function () {
+    const form = document.getElementById('clip-form');
+    const urlEl = document.getElementById('url');
+    const startEl = document.getElementById('start_time');
+    const endEl = document.getElementById('end_time');
+    const errorEl = document.getElementById('form-error');
+    const infoEl = document.getElementById('clip-info');
+    const btn = document.getElementById('submit-btn');
+    const BTN_TEXT = btn.textContent;
+    const MAX_SECONDS = 7200; // совпадает с MAX_CLIP_SECONDS на сервере
+
+    // Ссылки Rutube: /video/<id>, /video/private/<id>?p=..., /play/embed/<id>, /shorts/<id>
+    const RUTUBE_RE = /^https?:\/\/(www\.|m\.)?rutube\.ru\/(video(\/private)?|play\/embed|shorts)\/[0-9a-z_-]+\/?(\?.*)?(#.*)?$/i;
+
+    function parseTime(str) {
+        str = (str || '').trim().replace(',', '.');
+        if (!str) return null;
+        const parts = str.split(':');
+        if (parts.length > 3) return null;
+        let total = 0;
+        for (const p of parts) {
+            if (!/^\d+(\.\d+)?$/.test(p)) return null;
+            total = total * 60 + parseFloat(p);
+        }
+        if (parts.length > 1 && parseFloat(parts[parts.length - 1]) >= 60) return null;
+        if (parts.length === 3 && parseFloat(parts[1]) >= 60) return null;
+        return total;
+    }
+    function format(sec) {
+        sec = Math.round(sec);
+        const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+        const pad = n => String(n).padStart(2, '0');
+        return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+    }
+    [startEl, endEl].forEach(el => {
+        el.addEventListener('input', () => {
+            el.value = el.value.replace(/[^\d:]/g, '');
+            validate();
+        });
+        el.addEventListener('blur', () => {
+            const v = parseTime(el.value);
+            if (v !== null) el.value = format(v);
+            validate();
+        });
+    });
+    function validate() {
+        const s = parseTime(startEl.value), e = parseTime(endEl.value);
+        let err = '';
+        startEl.classList.remove('invalid');
+        endEl.classList.remove('invalid');
+        infoEl.textContent = '';
+
+        if (s === null) { err = 'Время начала: неверный формат (пример: 03:25).'; startEl.classList.add('invalid'); }
+        else if (e === null) { err = 'Время окончания: неверный формат (пример: 03:43).'; endEl.classList.add('invalid'); }
+        else if (s >= e) { err = 'Время начала должно быть меньше времени окончания.'; startEl.classList.add('invalid'); endEl.classList.add('invalid'); }
+        else if (e - s > MAX_SECONDS) { err = `Максимальная длина фрагмента — ${MAX_SECONDS / 3600} ч.`; endEl.classList.add('invalid'); }
+        else infoEl.textContent = `Длина фрагмента: ${format(e - s)}`;
+        errorEl.textContent = err;
+        return err;
+    }
+    function showError(msg) { errorEl.textContent = msg; }
+
+    form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        showError('');
+        if (!RUTUBE_RE.test(urlEl.value.trim())) {
+            showError('Вставьте корректную ссылку на Rutube (https://rutube.ru/video/...).');
+            urlEl.focus();
+            return;
+        }
+        if (validate()) return;
+        btn.disabled = true;
+        btn.textContent = '⏳ Готовим фрагмент...';
+        try {
+            const resp = await fetch('/download', { method: 'POST', body: new FormData(form) });
+            if (!resp.ok) {
+                let msg = 'Не удалось скачать фрагмент.';
+                try { msg = (await resp.json()).error || msg; } catch (_) {}
+                showError(msg);
+                return;
+            }
+            const cd = resp.headers.get('Content-Disposition') || '';
+            let name = 'clip.mp4';
+            const m = /filename\*=UTF-8''([^;]+)/i.exec(cd) || /filename="?([^";]+)"?/i.exec(cd);
+            if (m) name = decodeURIComponent(m[1]);
+            const blob = await resp.blob();
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(a.href);
+        } catch (err) {
+            showError('Ошибка соединения с сервером.');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = BTN_TEXT;
+        }
+    });
+    validate();
+})();
+</script>
+</body>
+</html>
